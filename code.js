@@ -5,7 +5,7 @@ let remainingSeconds = 0;
 let know;
 let sessionStartTime;
 let isBreak = false;
-
+let secbefend;                 // <-- было неявным глобалом
 
 function activate(context) {
   const startCmd = vscode.commands.registerCommand('focusTimer.start', async () => {
@@ -31,15 +31,12 @@ function activate(context) {
     clearInterval(timerInterval);
     timerInterval = null;
     know.dispose();
-    if (!isBreak) {
-      saveSession(context, sessionStartTime, Date.now());
-    }
+    saveSession(context, sessionStartTime, Date.now(), isBreak);   // <-- всегда
     vscode.window.showInformationMessage('⏹ Таймер остановлен вручную.');
   });
   const statsCmd = vscode.commands.registerCommand('focusTimer.showStats', () => {
     showStatsPanel(context);
   });
-//  context.subscriptions.push(helloCmd);
   context.subscriptions.push(startCmd);
   context.subscriptions.push(stopCmd);
   context.subscriptions.push(statsCmd);
@@ -63,7 +60,6 @@ function startTimer(context, breakMode, minutes) {
   secbefend = mins * 60;
   sessionStartTime = Date.now();
 
-
   know = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   know.text = isBreak ? `☕ ${mins}:00` : `⏳ ${mins}:00`;
   know.show();
@@ -82,26 +78,21 @@ function startTimer(context, breakMode, minutes) {
       } else {
         vscode.window.showInformationMessage(isBreak ? 'Перерыв закончен!' : 'Сессия завершена!');
       }
-      if (!isBreak) {
-        saveSession(context, sessionStartTime, Date.now());
-        if (con.get('autoStartNext', false)) {
-          startTimer(context, true); 
-        }
-      } else {
-        if (con.get('autoStartNext', false)) {
-          startTimer(context, false); 
-        }
+      saveSession(context, sessionStartTime, Date.now(), isBreak);  // <-- всегда
+      if (con.get('autoStartNext', false)) {
+        startTimer(context, !isBreak);
       }
     }
   }, 1000);
 }
 
-function saveSession(opt, start, end) {
+function saveSession(opt, start, end, wasBreak) {
   const istory = opt.globalState.get('focusTimer.istory', []);
   istory.push({
     start: new Date(start).toISOString(),
     end: new Date(end).toISOString(),
-    durationMinutes: Math.round((end - start) / 60000)
+    durationMinutes: Math.round((end - start) / 60000),
+    type: wasBreak ? 'break' : 'focus'
   });
   opt.globalState.update('focusTimer.istory', istory);
 }
@@ -112,34 +103,14 @@ async function showStatsPanel(context) {
     vscode.window.showInformationMessage('Пока нет завершеных сесий!');
     return;
   }
-  const daiMin = {};
-  for (let i = 0; i < istory.length; i++) {
-    const  sess = istory[i];
-    const day = sess.start.split('T')[0];
-    if (!daiMin[day]) {
-      daiMin[day] = 0;
-    }
-    daiMin[day] += sess.durationMinutes;
-  }
-  const labels = Object.keys(daiMin).sort();
-  let maxMin = 0;
-  for (let i = 0; i < labels.length; i++) {
-    if (daiMin[labels[i]] > maxMin) {
-      maxMin = daiMin[labels[i]];
-    }
-  }
+  const sorted = istory.slice().sort((a, b) => new Date(b.start) - new Date(a.start));
   let text = '# 📊 Статистика Focus Timer\n\n';
-  text += '| Дата | Минут | График |\n';
-  text += '| :--- | :---: | :--- |\n';
-  for (let i = 0; i < labels.length; i++) {
-    const day = labels[i];
-    const min = daiMin[day];
-    const barLength = Math.round((min / maxMin) * 20);
-    let bar = '';
-    for (let j = 0; j < barLength; j++) {
-      bar += '🟦';
-    }
-    text += `| ${day} | ${min} | ${bar} |\n`;
+  text += '| # | Начало | Конец | Тип | Минут |\n';
+  text += '| :---: | :--- | :--- | :---: | :---: |\n';
+  for (let i = 0; i < sorted.length; i++) {
+    const sess = sorted[i];
+    const typeStr = sess.type === 'break' ? '☕ Перерыв' : '⏳ Фокус';
+    text += `| ${i + 1} | ${fmtDate(sess.start)} | ${fmtDate(sess.end)} | ${typeStr} | ${sess.durationMinutes} |\n`;
   }
   const doc = await vscode.workspace.openTextDocument({
     content: text,
@@ -147,6 +118,12 @@ async function showStatsPanel(context) {
   });
   
   vscode.window.showTextDocument(doc, vscode.ViewColumn.One);
+}
+
+function fmtDate(iso) {
+  const d = new Date(iso);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
 function deactivate() {
